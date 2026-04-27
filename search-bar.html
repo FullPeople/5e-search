@@ -52,7 +52,7 @@ html,body{height:100%;width:100%;overflow:hidden;background:transparent;font-fam
 .wrap.has-q .row .clear{display:inline-flex;align-items:center;justify-content:center}
 .row .clear:hover{background:rgba(255,255,255,0.1);color:#fff}
 
-/* === Tools row (filters) === */
+/* === Tools row (filters) — only visible when expanded === */
 .tools{
   pointer-events:auto;
   display:none;
@@ -65,7 +65,8 @@ html,body{height:100%;width:100%;overflow:hidden;background:transparent;font-fam
   border-bottom:none;
   border-radius:6px 6px 0 0;
 }
-.wrap.has-q .tools{display:flex}
+.wrap.has-q:not(.collapsed) .tools{display:flex}
+
 .tools .tog{
   font-family:inherit;font-size:10.5px;font-weight:700;
   height:20px;padding:0 8px;border-radius:10px;
@@ -73,16 +74,29 @@ html,body{height:100%;width:100%;overflow:hidden;background:transparent;font-fam
   background:rgba(255,255,255,0.05);border:1px solid rgba(255,255,255,0.12);
   color:rgba(255,255,255,0.45);
   transition:all .15s;
+  position:relative;
 }
 .tools .tog:hover{background:rgba(255,255,255,0.1)}
 .tools .tog.on.t-2014{background:rgba(245,166,35,0.25);border-color:rgba(245,166,35,0.6);color:#f5d76e}
 .tools .tog.on.t-2024{background:rgba(52,152,219,0.25);border-color:rgba(52,152,219,0.6);color:#7ec8f0}
-.tools .tog.on.t-mon{background:rgba(231,76,60,0.25);border-color:rgba(231,76,60,0.6);color:#ff8b7a}
+.tools .tog.on.t-mon{background:rgba(46,204,113,0.22);border-color:rgba(46,204,113,0.6);color:#7be0a0}
+
+/* OFF state for "允许玩家查询怪物" gets a red strikethrough so the
+   "blocked" semantics read at a glance. */
+.tools .tog.off.t-mon{
+  text-decoration:line-through;
+  text-decoration-color:#e74c3c;
+  text-decoration-thickness:2px;
+  border-color:rgba(231,76,60,0.4);
+  color:#e74c3c;
+}
+
 .tools .tog.t-mon{margin-left:4px}
 .tools .count{margin-left:auto;font-size:10.5px;color:#7aa;font-family:ui-monospace,Consolas,monospace}
 
-/* === Body: dropdown (left) + preview (right) === */
-.body{
+/* === Body: dropdown (left) + preview (right) — only direct children of
+   .wrap, scoped so it doesn't collide with `.info` inside row items. === */
+.wrap > .body{
   pointer-events:auto;
   flex:1;min-height:0;
   margin:0 4px 4px 4px;
@@ -95,7 +109,7 @@ html,body{height:100%;width:100%;overflow:hidden;background:transparent;font-fam
   backdrop-filter:blur(6px);
   overflow:hidden;
 }
-.wrap.has-q .body{display:flex}
+.wrap.has-q:not(.collapsed) > .body{display:flex}
 
 .drop{
   width:280px;flex-shrink:0;
@@ -146,7 +160,7 @@ html,body{height:100%;width:100%;overflow:hidden;background:transparent;font-fam
 .row-item .cat.cat-5, .row-item .cat.cat-40, .row-item .cat.cat-41, .row-item .cat.cat-30{background:rgba(52,152,219,0.18);color:#5dade2}
 .row-item .cat.cat-3{background:rgba(230,126,34,0.18);color:#f0a96a}
 .row-item .cat.cat-8{background:rgba(26,188,156,0.18);color:#52d4be}
-.row-item .body{flex:1;min-width:0;display:flex;flex-direction:column;gap:1px}
+.row-item .info{flex:1;min-width:0;display:flex;flex-direction:column;gap:1px}
 .row-item .name{font-size:13px;font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .row-item .sub{font-size:10.5px;color:#7aa;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .row-item .src{
@@ -155,7 +169,7 @@ html,body{height:100%;width:100%;overflow:hidden;background:transparent;font-fam
   text-transform:uppercase;
 }
 .row-item .src.ed-2024{color:#7ec8f0}
-.row-item .src.ed-2014{color:#999}
+.row-item .src.ed-2014{color:#f5d76e}
 mark{
   background:rgba(241,196,15,0.4);color:#fff;
   padding:0 1px;border-radius:2px;
@@ -173,6 +187,7 @@ mark{
 .prev-title{font-size:15px;font-weight:700;color:#fff;line-height:1.25}
 .prev-eng{font-size:11px;color:#7aa;margin-top:2px}
 .prev-meta{font-size:10.5px;color:#888;margin-top:5px;font-family:ui-monospace,Consolas,monospace}
+.prev-subtitle{font-size:11.5px;color:#bbb;margin:0 0 8px;font-style:italic}
 
 .chips{display:flex;flex-wrap:wrap;gap:5px;margin:8px 0 10px}
 .chip{
@@ -184,9 +199,38 @@ mark{
 .chip-l{padding:3px 6px;background:rgba(0,0,0,0.25);color:#9ab;font-weight:600}
 .chip-v{padding:3px 7px;color:#ddd}
 
+/* Monster: ability score grid + summary lines */
+.ab-grid{
+  display:grid;grid-template-columns:repeat(6, 1fr);gap:4px;
+  margin:8px 0 10px;
+}
+.ab-cell{
+  background:rgba(255,255,255,0.04);
+  border:1px solid rgba(255,255,255,0.08);
+  border-radius:5px;padding:4px 0;text-align:center;
+}
+.ab-label{font-size:9px;color:#9ab;font-weight:700;letter-spacing:0.5px}
+.ab-score{font-size:13px;font-weight:700;color:#fff;line-height:1.1}
+.ab-mod{font-size:10px;color:#7aa}
+
+.mon-summary{
+  background:rgba(255,255,255,0.03);
+  border-left:3px solid rgba(93,173,226,0.5);
+  border-radius:0 4px 4px 0;
+  padding:6px 10px;margin:0 0 10px;
+  font-size:11.5px;line-height:1.55;
+}
+.ms-line{display:flex;gap:6px}
+.ms-l{flex-shrink:0;color:#9ab;font-weight:700;min-width:48px}
+.ms-v{color:#ddd}
+
+.trait{margin:0 0 7px;font-size:12.5px;line-height:1.55}
+.trait p{margin:0 0 4px;display:inline}
+.trait p + p{display:block;margin-top:4px}
+
 .preview p{margin:0 0 8px}
 .preview p:last-child{margin-bottom:0}
-.preview h4{font-size:12.5px;font-weight:700;color:#f5a623;margin:10px 0 4px;letter-spacing:0.3px}
+.preview h4{font-size:12.5px;font-weight:700;color:#f5a623;margin:12px 0 5px;letter-spacing:0.3px;border-bottom:1px solid rgba(245,166,35,0.25);padding-bottom:2px}
 .preview ul{margin:4px 0 8px 18px}
 .preview li{margin-bottom:3px}
 .preview table{width:100%;border-collapse:collapse;margin:8px 0;font-size:11px}
@@ -208,9 +252,9 @@ mark{
   </div>
 
   <div class="tools" id="tools">
-    <button class="tog t-2014" id="tog2014" type="button" title="显示 2014 版（PHB / MM / DMG / TCE / XGE 等）">2014</button>
-    <button class="tog t-2024" id="tog2024" type="button" title="显示 2024 版（XPHB / XMM / XDMG）">2024</button>
-    <button class="tog t-mon" id="togMonsters" type="button" title="开启后玩家也能查询怪物（默认关闭）">玩家查怪物</button>
+    <button class="tog t-2014" id="tog2014" type="button" title="是否显示《玩家手册（2014）》（PHB）的内容">2014</button>
+    <button class="tog t-2024" id="tog2024" type="button" title="是否显示《玩家手册（2024）》（XPHB）的内容">2024</button>
+    <button class="tog t-mon" id="togMonsters" type="button" title="开启后玩家也能查询怪物（默认关闭）">允许玩家查询怪物</button>
     <span class="count" id="count"></span>
   </div>
 

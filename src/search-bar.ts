@@ -3,19 +3,21 @@ import OBR from "@owlbear-rodeo/sdk";
 // Always-visible top-right search bar over the OBR map.
 //
 // States:
-//   - Idle / empty query:           280×40   (just the input row)
-//   - Query non-empty:              640×440  (input + tools row + dropdown +
-//                                              preview pane on the right)
+//   - Idle (no query, or collapsed-after-blur):  280×40
+//   - Active (query non-empty + iframe focused):  640×440
 //
-// Three filter toggles live in the tools row:
-//   - 2014 (default OFF) — show entries from non-XPHB/XMM/XDMG sources
-//   - 2024 (default ON)  — show entries from XPHB/XMM/XDMG sources
-//   - 玩家查怪物 (DM only, default OFF) — let players see monster (c=1)
-//     results. Persisted in scene metadata so all clients honour the same
-//     setting; player UI hides the toggle button entirely.
+// Filters in the tools row:
+//   - 2014 (default OFF) — toggles **PHB only**, leaves all other
+//     non-XPHB sources visible regardless. (User feedback 2026-04-27.)
+//   - 2024 (default ON)  — toggles **XPHB only**.
+//   - 允许玩家查询怪物 (DM only, default OFF) — when OFF + viewer is a
+//     player, c=1/c=46 monster results are filtered out.
+//
+// All other sources (MM, DMG, TCE, XGE, MTF, BGG, FTD, ...) ALWAYS show.
 
 const POPOVER_ID = "com.5e-search/bar";
 const INDEX_URL = "https://5e.kiwee.top/search/index.json";
+const BOOKS_URL = "https://5e.kiwee.top/data/books.json";
 const KIWEE_BASE = "https://5e.kiwee.top";
 
 const BAR_W_IDLE = 280;
@@ -24,22 +26,16 @@ const BAR_H_IDLE = 40;
 const BAR_H_OPEN = 440;
 
 const CACHE_KEY = "5e-search/index-v1";
+const BOOKS_CACHE_KEY = "5e-search/books-v1";
 const CACHE_TTL_MS = 24 * 60 * 60 * 1000;
 const MAX_RESULTS = 50;
 
-// localStorage keys for per-client edition toggles.
 const LS_2014 = "5e-search/show-2014";
 const LS_2024 = "5e-search/show-2024";
-
-// Scene metadata key for the 玩家查怪物 toggle — single bool, GM-controlled,
-// broadcast to all clients via OBR.scene.onMetadataChange.
 const SCENE_META_ALLOW_PLAYER_MONSTERS =
   "com.5e-search/allow-player-monsters";
 
-// Sources that count as "2024" edition. Everything else is "2014" (or older).
-const SOURCE_2024 = new Set(["XPHB", "XMM", "XDMG"]);
-
-// --- Index types ---
+// --- Types ---
 interface Entry {
   id: number;
   c: number;
@@ -57,21 +53,21 @@ interface Entry {
   uh?: string;
   b?: string;
 }
-
 interface IndexFile {
   x: Entry[];
   m: { s: Record<string, number> };
 }
+interface DataEntry {
+  ENG_name?: string;
+  name?: string;
+  source?: string;
+  page?: number;
+  entries?: any[];
+  [k: string]: any;
+}
 
-// --- Category metadata: page (for category labels & data file lookup) and
-// label (Chinese). The "data" entry tells the preview fetcher which file to
-// load and which top-level array key holds the entries. Categories without
-// a data entry fall back to metadata-only preview.
 interface CategoryInfo {
   label: string;
-  // Path under https://5e.kiwee.top/data/ for the entry's full data, or a
-  // function that returns the path given the source code (lowercased).
-  // The second field is the JSON top-level key holding the array.
   data?:
     | { file: string; key: string }
     | { fileBySource: (src: string) => string; key: string };
@@ -132,33 +128,31 @@ const CATEGORY: Record<number, CategoryInfo> = {
   56: { label: "圣物", data: { file: "items.json", key: "item" } },
   57: { label: "物品", data: { file: "items.json", key: "item" } },
 };
-
 function categoryInfo(c: number): CategoryInfo {
   return CATEGORY[c] ?? { label: `?${c}` };
 }
 
-// --- Source code lookup: m.s is { CODE: id }; reverse for id -> code.
+// --- Source code lookup ---
 let sourceById = new Map<number, string>();
-
+let sourceNames = new Map<string, string>(); // CODE → 中文书名
 function srcCode(s: Entry["s"]): string {
   if (typeof s === "string") return s;
   if (typeof s === "number") return sourceById.get(s) ?? "";
   return "";
 }
-
-function entryEdition(entry: Entry): "2014" | "2024" {
-  const code = srcCode(entry.s).toUpperCase();
-  return SOURCE_2024.has(code) ? "2024" : "2014";
+function sourceLabel(code: string): string {
+  const cn = sourceNames.get(code.toUpperCase());
+  return cn ? `${code}（${cn}）` : code;
 }
 
-// --- Index fetch & cache ---
+// --- Index + books fetch & cache ---
 let indexCache: IndexFile | null = null;
 let indexLoading: Promise<IndexFile> | null = null;
+let booksLoading: Promise<void> | null = null;
 
 async function loadIndex(): Promise<IndexFile> {
   if (indexCache) return indexCache;
   if (indexLoading) return indexLoading;
-
   indexLoading = (async () => {
     try {
       const raw = localStorage.getItem(CACHE_KEY);
@@ -171,28 +165,17 @@ async function loadIndex(): Promise<IndexFile> {
         }
       }
     } catch {}
-
     const res = await fetch(INDEX_URL, { cache: "default" });
     if (!res.ok) throw new Error(`index fetch failed: ${res.status}`);
     const data = (await res.json()) as IndexFile;
     indexCache = data;
     buildSourceMap(indexCache);
-
     try {
-      localStorage.setItem(
-        CACHE_KEY,
-        JSON.stringify({ ts: Date.now(), data })
-      );
+      localStorage.setItem(CACHE_KEY, JSON.stringify({ ts: Date.now(), data }));
     } catch {}
-
     return data;
   })();
-
-  try {
-    return await indexLoading;
-  } finally {
-    indexLoading = null;
-  }
+  try { return await indexLoading; } finally { indexLoading = null; }
 }
 
 function buildSourceMap(idx: IndexFile) {
@@ -204,93 +187,102 @@ function buildSourceMap(idx: IndexFile) {
   }
 }
 
+async function loadBooks(): Promise<void> {
+  if (booksLoading) return booksLoading;
+  if (sourceNames.size > 0) return;
+  booksLoading = (async () => {
+    try {
+      const raw = localStorage.getItem(BOOKS_CACHE_KEY);
+      if (raw) {
+        const parsed = JSON.parse(raw) as { ts: number; data: Record<string, string> };
+        if (Date.now() - parsed.ts < CACHE_TTL_MS) {
+          for (const [k, v] of Object.entries(parsed.data)) sourceNames.set(k, v);
+          return;
+        }
+      }
+    } catch {}
+    try {
+      const res = await fetch(BOOKS_URL, { cache: "default" });
+      if (!res.ok) return;
+      const data = await res.json();
+      const map: Record<string, string> = {};
+      for (const b of data.book ?? []) {
+        if (b.source && b.name) {
+          const code = String(b.source).toUpperCase();
+          const cn = String(b.name);
+          sourceNames.set(code, cn);
+          map[code] = cn;
+        }
+      }
+      try {
+        localStorage.setItem(
+          BOOKS_CACHE_KEY,
+          JSON.stringify({ ts: Date.now(), data: map })
+        );
+      } catch {}
+    } catch {}
+  })();
+  return booksLoading;
+}
+
 // --- Filter & search ---
 interface FilterOpts {
-  show2014: boolean;
-  show2024: boolean;
+  show2014: boolean; // controls PHB only
+  show2024: boolean; // controls XPHB only
   isGM: boolean;
   allowPlayerMonsters: boolean;
 }
-
 interface Hit { entry: Entry; score: number; }
 
 function search(query: string, idx: IndexFile, opts: FilterOpts): Entry[] {
   const q = query.trim().toLowerCase();
   if (!q) return [];
-
   const hits: Hit[] = [];
-  // Full scan — 17.5k entries is sub-millisecond. Removing the prior early
-  // exit so common substrings (e.g. 倒地) don't truncate before reaching
-  // good matches near the end of the index.
   for (const e of idx.x) {
-    // Edition gate — show2014 and show2024 are AND'ed at the per-entry level.
-    const ed = entryEdition(e);
-    if (ed === "2014" && !opts.show2014) continue;
-    if (ed === "2024" && !opts.show2024) continue;
+    const code = srcCode(e.s).toUpperCase();
+    if (code === "PHB" && !opts.show2014) continue;
+    if (code === "XPHB" && !opts.show2024) continue;
+    // Other sources are NEVER filtered by edition toggles.
 
-    // Player visibility for monster categories. c=1 and c=46 are both
-    // monsters (the latter is alternate-name aliases that point to the same
-    // bestiary page).
     if ((e.c === 1 || e.c === 46) && !opts.isGM && !opts.allowPlayerMonsters) {
       continue;
     }
 
     const en = e.n?.toLowerCase() ?? "";
     const cn = e.cn?.toLowerCase() ?? "";
-
     let s = -1;
     if (en.startsWith(q)) s = 0 + en.length / 1000;
     else if (cn && cn.startsWith(q)) s = 0.5 + cn.length / 1000;
     else if (en.includes(q)) s = 1 + en.length / 1000;
     else if (cn && cn.includes(q)) s = 1.5 + cn.length / 1000;
     else continue;
-
     hits.push({ entry: e, score: s });
   }
-
   hits.sort((a, b) => a.score - b.score);
   return hits.slice(0, MAX_RESULTS).map((h) => h.entry);
 }
 
-// --- Per-source data file cache for hover preview ---
-interface DataEntry {
-  ENG_name?: string;
-  name?: string;
-  source?: string;
-  page?: number;
-  entries?: any[];
-  [k: string]: any;
-}
-
+// --- Per-source data file cache ---
 const dataCache = new Map<string, DataEntry[]>();
 const dataPending = new Map<string, Promise<DataEntry[]>>();
-
 function dataCacheKey(c: number, src: string): string {
   return `${c}:${src.toLowerCase()}`;
 }
-
-async function loadCategoryData(
-  entry: Entry
-): Promise<DataEntry[]> {
+async function loadCategoryData(entry: Entry): Promise<DataEntry[]> {
   const cat = categoryInfo(entry.c);
   if (!cat.data) return [];
-
   const src = srcCode(entry.s).toLowerCase();
   const ck = dataCacheKey(entry.c, src);
-
   const cached = dataCache.get(ck);
   if (cached) return cached;
-
   const pending = dataPending.get(ck);
   if (pending) return pending;
-
   let url: string;
   if ("fileBySource" in cat.data) {
     url = `${KIWEE_BASE}/data/${cat.data.fileBySource(src)}`;
   } else {
     url = `${KIWEE_BASE}/data/${cat.data.file}`;
   }
-
   const p = (async () => {
     try {
       const res = await fetch(url, { cache: "default" });
@@ -313,24 +305,19 @@ async function loadCategoryData(
 async function findEntryData(entry: Entry): Promise<DataEntry | null> {
   const arr = await loadCategoryData(entry);
   if (arr.length === 0) return null;
-  // Match by English name + source. Source is necessary because items.json
-  // has many same-named entries from different books.
   const targetSrc = srcCode(entry.s).toUpperCase();
   return (
     arr.find(
       (e) =>
-        (e.ENG_name?.toLowerCase() === entry.n.toLowerCase()) &&
-        (e.source?.toUpperCase() === targetSrc)
+        e.ENG_name?.toLowerCase() === entry.n.toLowerCase() &&
+        e.source?.toUpperCase() === targetSrc
     ) ??
     arr.find((e) => e.ENG_name?.toLowerCase() === entry.n.toLowerCase()) ??
     null
   );
 }
 
-// --- Renderer ---
-// 5etools `entries` is recursive. Strings can contain {@tag arg} markup;
-// strip to plain readable text. Structured objects have a `type` discriminator.
-
+// --- HTML escape + 5etools tag stripping ---
 function escapeHtml(s: string): string {
   return s
     .replaceAll("&", "&amp;")
@@ -338,41 +325,33 @@ function escapeHtml(s: string): string {
     .replaceAll(">", "&gt;")
     .replaceAll('"', "&quot;");
 }
-
-// Convert {@tag arg} markup → plain readable text. The first |-separated
-// segment of arg is usually the displayable form.
 function stripTags(s: string): string {
-  return s.replace(/\{@(\w+)\s+([^}]+)\}/g, (_m, tag, arg) => {
+  return s.replace(/\{@(\w+)\s+([^}]+)\}/g, (_m, _tag, arg) => {
     const parts = String(arg).split("|");
-    // Some tags have explicit display text in segment[2] (e.g. {@spell fireball|phb|大火球}).
     if (parts.length >= 3 && parts[2]) return parts[2];
     return parts[0];
   });
 }
 
+// --- Generic recursive renderer (strings + 5etools structured types) ---
 function renderEntries(entries: any[]): string {
   return entries.map(renderEntry).join("");
 }
-
 function renderEntry(e: any): string {
   if (e == null) return "";
   if (typeof e === "string") return `<p>${escapeHtml(stripTags(e))}</p>`;
   if (typeof e !== "object") return "";
-
   const type = e.type ?? "entries";
-
   if (type === "entries" || type === "section") {
     const head = e.name ? `<h4>${escapeHtml(stripTags(e.name))}</h4>` : "";
     return head + (e.entries ? renderEntries(e.entries) : "");
   }
-
   if (type === "list") {
     const items = (e.items || [])
       .map((it: any) => `<li>${renderEntryInline(it)}</li>`)
       .join("");
     return `<ul>${items}</ul>`;
   }
-
   if (type === "table") {
     const head = (e.colLabels || [])
       .map((c: string) => `<th>${escapeHtml(stripTags(c))}</th>`)
@@ -380,37 +359,28 @@ function renderEntry(e: any): string {
     const body = (e.rows || [])
       .map(
         (row: any[]) =>
-          `<tr>${row
-            .map((c) => `<td>${renderEntryInline(c)}</td>`)
-            .join("")}</tr>`
+          `<tr>${row.map((c) => `<td>${renderEntryInline(c)}</td>`).join("")}</tr>`
       )
       .join("");
     return `<table>${head ? `<thead><tr>${head}</tr></thead>` : ""}<tbody>${body}</tbody></table>`;
   }
-
   if (type === "inset" || type === "insetReadaloud") {
     return `<div class="inset">${e.entries ? renderEntries(e.entries) : ""}</div>`;
   }
-
   if (type === "quote") {
     const body = e.entries ? renderEntries(e.entries) : "";
     const by = e.by ? `<div class="quote-by">— ${escapeHtml(stripTags(e.by))}</div>` : "";
     return `<blockquote>${body}${by}</blockquote>`;
   }
-
   if (type === "item" || type === "itemSub") {
     const name = e.name ? `<b>${escapeHtml(stripTags(e.name))}.</b> ` : "";
     const entries = e.entries ? renderEntries(e.entries) : "";
     const single = !e.entries && e.entry ? renderEntryInline(e.entry) : "";
     return `<p>${name}${entries}${single}</p>`;
   }
-
-  // Fallback: if it has entries, render them.
   if (e.entries) return renderEntries(e.entries);
   return "";
 }
-
-// Inline version (no <p> wrapping for strings) — for list items, table cells.
 function renderEntryInline(e: any): string {
   if (e == null) return "";
   if (typeof e === "string") return escapeHtml(stripTags(e));
@@ -427,7 +397,32 @@ function renderEntryInline(e: any): string {
   return renderEntry(e);
 }
 
-// --- Category-specific headline chips ---
+// --- Category-specific renderers ---
+
+const ABILITY_ZH: Record<string, string> = {
+  str: "力量", dex: "敏捷", con: "体质", int: "智力", wis: "感知", cha: "魅力",
+};
+const ABILITY_LABEL: Record<string, string> = {
+  str: "STR", dex: "DEX", con: "CON", int: "INT", wis: "WIS", cha: "CHA",
+};
+
+const ALIGN_ZH: Record<string, string> = {
+  L: "守序", N: "中立", C: "混乱", G: "善良", E: "邪恶", U: "无属", A: "任意",
+};
+function alignmentStr(a: any): string {
+  if (!a) return "";
+  if (typeof a === "string") return ALIGN_ZH[a] ?? a;
+  if (Array.isArray(a))
+    return a.map((x) => (typeof x === "string" ? ALIGN_ZH[x] ?? x : "")).join("");
+  return "";
+}
+function typeStr(t: any): string {
+  if (!t) return "";
+  if (typeof t === "string") return stripTags(t);
+  if (typeof t === "object" && t.type) return stripTags(t.type);
+  return "";
+}
+
 function chipsFor(entry: Entry, data: DataEntry | null): string {
   if (!data) return "";
   const c = entry.c;
@@ -437,16 +432,12 @@ function chipsFor(entry: Entry, data: DataEntry | null): string {
       `<span class="chip"><span class="chip-l">${escapeHtml(label)}</span><span class="chip-v">${escapeHtml(value)}</span></span>`
     );
   };
-
   if (c === 1 || c === 46) {
-    // Monster
     add("CR", crStr(data.cr));
     add("AC", acStr(data.ac));
     add("HP", hpStr(data.hp));
     add("速度", speedStr(data.speed));
-    add("体型", sizeStr(data.size, data.type));
   } else if (c === 2) {
-    // Spell
     add("环阶", spellLevelStr(data.level));
     add("学派", schoolStr(data.school));
     add("施法", timeStr(data.time));
@@ -454,21 +445,248 @@ function chipsFor(entry: Entry, data: DataEntry | null): string {
     add("成分", componentsStr(data.components));
     add("持续", durationStr(data.duration));
   } else if (c === 4 || c === 56 || c === 57) {
-    // Item
     add("类型", String(data.type ?? data.weaponCategory ?? data.armorCategory ?? ""));
     if (data.weight != null) add("重量", `${data.weight} 磅`);
     if (data.value != null) add("价值", `${data.value} cp`);
+    if (data.rarity) add("稀有度", String(data.rarity));
+    if (data.reqAttune) add("需调谐", typeof data.reqAttune === "string" ? stripTags(data.reqAttune) : "是");
   } else if (c === 8) {
-    // Feat
     if (data.prerequisite) add("先决", prerequisiteStr(data.prerequisite));
   } else if (c === 10) {
-    // Race
     add("体型", sizeStr(data.size));
     add("速度", speedStr(data.speed));
   }
   return chips.length ? `<div class="chips">${chips.join("")}</div>` : "";
 }
 
+function renderMonster(entry: Entry, data: DataEntry): string {
+  const parts: string[] = [];
+
+  // Subtitle: 体型 类型，阵营
+  const sz = sizeStr(data.size);
+  const ty = typeStr(data.type);
+  const al = alignmentStr(data.alignment);
+  const sub = [sz, ty].filter(Boolean).join(" ");
+  const subLine = al ? `${sub}，${al}` : sub;
+  if (subLine) parts.push(`<div class="prev-subtitle">${escapeHtml(subLine)}</div>`);
+
+  // Headline chips (CR/AC/HP/速度)
+  parts.push(chipsFor(entry, data));
+
+  // Ability scores grid
+  parts.push(renderAbilityGrid(data));
+
+  // Combat summary (saves, skills, resistances, immunities, senses, languages)
+  parts.push(renderMonsterSummary(data));
+
+  // Optional flavor entries (some monsters include `entries` for description)
+  if (data.entries) parts.push(renderEntries(data.entries));
+
+  // Sections
+  if (data.trait?.length) {
+    parts.push("<h4>特性</h4>");
+    for (const t of data.trait) parts.push(renderTrait(t));
+  }
+  if (data.spellcasting?.length) {
+    for (const sc of data.spellcasting) parts.push(renderSpellcasting(sc));
+  }
+  if (data.action?.length) {
+    parts.push("<h4>动作</h4>");
+    for (const t of data.action) parts.push(renderTrait(t));
+  }
+  if (data.bonus?.length) {
+    parts.push("<h4>附赠动作</h4>");
+    for (const t of data.bonus) parts.push(renderTrait(t));
+  }
+  if (data.reaction?.length) {
+    parts.push("<h4>反应</h4>");
+    for (const t of data.reaction) parts.push(renderTrait(t));
+  }
+  if (data.legendary?.length) {
+    parts.push("<h4>传奇动作</h4>");
+    if (data.legendaryHeader) parts.push(renderEntries(data.legendaryHeader));
+    else
+      parts.push(
+        `<p>本怪物可执行 ${data.legendaryActions ?? 3} 次传奇动作，从下列动作中选择，每次只能用一个传奇动作选项，且只能在另一生物的回合结束时使用。每回合开始时回复全部消耗。</p>`
+      );
+    for (const t of data.legendary) parts.push(renderTrait(t));
+  }
+  if (data.mythic?.length) {
+    parts.push("<h4>神话动作</h4>");
+    if (data.mythicHeader) parts.push(renderEntries(data.mythicHeader));
+    for (const t of data.mythic) parts.push(renderTrait(t));
+  }
+  if (data.lairActions?.length) {
+    parts.push("<h4>巢穴动作</h4>");
+    for (const t of data.lairActions) parts.push(renderEntries([t]));
+  }
+  if (data.regionalEffects?.length) {
+    parts.push("<h4>区域效应</h4>");
+    for (const t of data.regionalEffects) parts.push(renderEntries([t]));
+  }
+  return parts.join("");
+}
+
+function renderAbilityGrid(data: DataEntry): string {
+  const cells: string[] = [];
+  for (const k of ["str", "dex", "con", "int", "wis", "cha"]) {
+    const score = data[k];
+    if (score == null) continue;
+    const mod = Math.floor((score - 10) / 2);
+    const modStr = mod >= 0 ? `+${mod}` : String(mod);
+    cells.push(
+      `<div class="ab-cell"><div class="ab-label">${ABILITY_LABEL[k]}</div><div class="ab-score">${score}</div><div class="ab-mod">${modStr}</div></div>`
+    );
+  }
+  return cells.length ? `<div class="ab-grid">${cells.join("")}</div>` : "";
+}
+
+function renderMonsterSummary(data: DataEntry): string {
+  const lines: string[] = [];
+  const mkLine = (label: string, value: string) =>
+    `<div class="ms-line"><span class="ms-l">${escapeHtml(label)}</span><span class="ms-v">${value}</span></div>`;
+
+  if (data.save && Object.keys(data.save).length) {
+    const parts = Object.entries(data.save)
+      .map(([k, v]) => `${ABILITY_ZH[k] ?? k} ${v}`);
+    lines.push(mkLine("豁免", parts.join("，")));
+  }
+  if (data.skill && Object.keys(data.skill).length) {
+    const parts = Object.entries(data.skill).map(([k, v]) => `${k} ${v}`);
+    lines.push(mkLine("技能", parts.join("，")));
+  }
+  if (data.resist) lines.push(mkLine("抗性", formatTypeList(data.resist)));
+  if (data.immune) lines.push(mkLine("免疫", formatTypeList(data.immune)));
+  if (data.vulnerable) lines.push(mkLine("易伤", formatTypeList(data.vulnerable)));
+  if (data.conditionImmune) lines.push(mkLine("状态免疫", formatTypeList(data.conditionImmune)));
+  if (data.senses) {
+    const senses = Array.isArray(data.senses)
+      ? data.senses.map(stripTags).join("，")
+      : stripTags(String(data.senses));
+    const passive = data.passive != null ? `，被动察觉 ${data.passive}` : "";
+    lines.push(mkLine("感官", `${senses}${passive}`));
+  }
+  if (data.languages) {
+    const langs = Array.isArray(data.languages)
+      ? data.languages.map(stripTags).join("，")
+      : stripTags(String(data.languages));
+    lines.push(mkLine("语言", langs));
+  }
+  return lines.length ? `<div class="mon-summary">${lines.join("")}</div>` : "";
+}
+
+function formatTypeList(arr: any): string {
+  if (!Array.isArray(arr)) return stripTags(String(arr));
+  return arr
+    .map((x) => {
+      if (typeof x === "string") return stripTags(x);
+      if (typeof x === "object") {
+        // e.g. {"resist": ["fire", "cold"], "note": "from nonmagical"}
+        const inner = formatTypeList(
+          x.resist ?? x.immune ?? x.vulnerable ?? x.conditionImmune ?? []
+        );
+        return x.note ? `${inner}（${stripTags(x.note)}）` : inner;
+      }
+      return "";
+    })
+    .filter(Boolean)
+    .join("，");
+}
+
+function renderTrait(t: any): string {
+  const name = t.name ? `<b>${escapeHtml(stripTags(t.name))}.</b> ` : "";
+  const entries = t.entries ? renderEntries(t.entries) : "";
+  // Wrap so the bold name and following <p>s read as one block.
+  return `<div class="trait">${name}${entries}</div>`;
+}
+
+function renderSpellcasting(sc: any): string {
+  const parts: string[] = [];
+  parts.push(`<div class="trait"><b>${escapeHtml(stripTags(sc.name ?? "施法"))}.</b> `);
+  if (sc.headerEntries) parts.push(renderEntries(sc.headerEntries));
+  parts.push("</div>");
+
+  const fmtSpells = (arr: any[]) =>
+    (arr || []).map((s) => escapeHtml(stripTags(String(s)))).join("、");
+
+  if (sc.will?.length) parts.push(`<p><b>随意施放：</b>${fmtSpells(sc.will)}</p>`);
+  if (sc.daily) {
+    for (const k of ["1", "1e", "2", "2e", "3", "3e", "4", "4e", "5", "5e"]) {
+      const arr = (sc.daily as any)[k];
+      if (Array.isArray(arr) && arr.length) {
+        const label = k.endsWith("e") ? `每日 ${k.slice(0, -1)}/天` : `${k}/天`;
+        parts.push(`<p><b>${label}：</b>${fmtSpells(arr)}</p>`);
+      }
+    }
+  }
+  if (sc.rest) {
+    for (const [k, v] of Object.entries(sc.rest)) {
+      if (Array.isArray(v) && v.length)
+        parts.push(`<p><b>每次休整 ${k}/次：</b>${fmtSpells(v as any[])}</p>`);
+    }
+  }
+  if (sc.spells) {
+    for (const [level, info] of Object.entries(sc.spells)) {
+      const lvl = level === "0" ? "戏法" : `${level} 环`;
+      const slots = (info as any).slots != null
+        ? `（${(info as any).slots} 个法术位）`
+        : "";
+      const ll = (info as any).lower ? `（${(info as any).lower}–${level} 环）` : "";
+      const arr = (info as any).spells ?? [];
+      parts.push(`<p><b>${lvl}${slots}${ll}：</b>${fmtSpells(arr)}</p>`);
+    }
+  }
+  if (sc.footerEntries) parts.push(renderEntries(sc.footerEntries));
+  return parts.join("");
+}
+
+function renderSpell(_entry: Entry, data: DataEntry): string {
+  const parts: string[] = [];
+  if (data.entries) parts.push(renderEntries(data.entries));
+  if (data.entriesHigherLevel) {
+    parts.push("<h4>当以更高阶法术位施放时</h4>");
+    parts.push(renderEntries(data.entriesHigherLevel));
+  }
+  // Class list
+  const fromClass: string[] = [];
+  if (data.classes?.fromClassList)
+    for (const c of data.classes.fromClassList) fromClass.push(stripTags(c.name));
+  if (data.classes?.fromSubclass)
+    for (const c of data.classes.fromSubclass)
+      fromClass.push(`${stripTags(c.class?.name ?? "")} (${stripTags(c.subclass?.name ?? "")})`);
+  if (fromClass.length)
+    parts.push(`<p><b>职业列表：</b>${escapeHtml(fromClass.join("、"))}</p>`);
+  return parts.join("");
+}
+
+function renderItem(_entry: Entry, data: DataEntry): string {
+  const parts: string[] = [];
+  // Weapon stat line
+  const weaponBits: string[] = [];
+  if (data.dmg1) weaponBits.push(`${stripTags(String(data.dmg1))} ${dmgTypeStr(data.dmgType)}`);
+  if (data.dmg2) weaponBits.push(`双手 ${stripTags(String(data.dmg2))}`);
+  if (Array.isArray(data.property) && data.property.length)
+    weaponBits.push(`属性：${data.property.map(stripTags).join("、")}`);
+  if (data.range) weaponBits.push(`射程：${stripTags(String(data.range))}`);
+  if (weaponBits.length)
+    parts.push(`<p>${escapeHtml(weaponBits.join("　"))}</p>`);
+  // Armor stat
+  if (data.ac != null) parts.push(`<p><b>AC</b> ${escapeHtml(String(data.ac))}</p>`);
+  if (data.entries) parts.push(renderEntries(data.entries));
+  return parts.join("");
+}
+
+function dmgTypeStr(t: any): string {
+  const M: Record<string, string> = {
+    A: "酸", B: "钝击", C: "冷冻", F: "火焰", "FORCE": "力场", "F_": "力场",
+    L: "闪电", N: "死灵", P: "穿刺", "POISON": "毒素", "PSY": "心灵",
+    "RAD": "光耀", S: "挥砍", "T": "雷鸣",
+  };
+  if (typeof t === "string") return M[t] ?? t;
+  return "";
+}
+
+// --- Generic helpers (shared by chips & renderers) ---
 function crStr(cr: any): string {
   if (cr == null) return "";
   if (typeof cr === "string" || typeof cr === "number") return String(cr);
@@ -482,14 +700,14 @@ function acStr(ac: any): string {
   if (typeof first === "object") {
     const v = first.ac ?? first.value ?? "";
     const from = (first.from || []).map((s: string) => stripTags(s)).join(", ");
-    return from ? `${v} (${from})` : String(v);
+    return from ? `${v}（${from}）` : String(v);
   }
   return "";
 }
 function hpStr(hp: any): string {
   if (!hp) return "";
   if (typeof hp.average === "number")
-    return `${hp.average}${hp.formula ? ` (${hp.formula})` : ""}`;
+    return `${hp.average}${hp.formula ? `（${hp.formula}）` : ""}`;
   if (typeof hp.special === "string") return hp.special;
   return "";
 }
@@ -498,23 +716,18 @@ function speedStr(sp: any): string {
   if (typeof sp === "number") return `${sp} 尺`;
   const parts: string[] = [];
   for (const [k, v] of Object.entries(sp)) {
-    if (k === "walk") parts.unshift(`${(v as any).number ?? v} 尺`);
-    else if (typeof v === "object" && v != null && "number" in (v as any))
-      parts.push(`${k} ${(v as any).number} 尺`);
-    else if (typeof v === "number") parts.push(`${k} ${v} 尺`);
+    const n = typeof v === "object" && v != null ? (v as any).number : v;
+    const cond = typeof v === "object" && (v as any).condition ? `（${stripTags((v as any).condition)}）` : "";
+    if (k === "walk") parts.unshift(`${n} 尺${cond}`);
+    else if (typeof n === "number") parts.push(`${k} ${n} 尺${cond}`);
   }
   return parts.join("，");
 }
-function sizeStr(size: any, type?: any): string {
+function sizeStr(size: any): string {
   const SZ: Record<string, string> = { T: "微型", S: "小型", M: "中型", L: "大型", H: "巨型", G: "超巨" };
-  let s = "";
-  if (Array.isArray(size)) s = size.map((c) => SZ[c] ?? c).join("/");
-  else if (typeof size === "string") s = SZ[size] ?? size;
-  if (type) {
-    const t = typeof type === "string" ? type : type?.type ?? "";
-    if (t) s = s ? `${s} ${t}` : t;
-  }
-  return s;
+  if (Array.isArray(size)) return size.map((c) => SZ[c] ?? c).join("/");
+  if (typeof size === "string") return SZ[size] ?? size;
+  return "";
 }
 function spellLevelStr(lvl: any): string {
   if (lvl == null) return "";
@@ -523,8 +736,7 @@ function spellLevelStr(lvl: any): string {
 }
 const SCHOOLS: Record<string, string> = {
   A: "防护", C: "塑能", D: "死灵", E: "附魔", I: "幻术",
-  N: "塑能",
-  T: "变化", V: "预言",
+  N: "塑能", T: "变化", V: "预言",
 };
 function schoolStr(s: any): string {
   return typeof s === "string" ? SCHOOLS[s] ?? s : "";
@@ -555,7 +767,7 @@ function componentsStr(c: any): string {
   const parts: string[] = [];
   if (c.v) parts.push("V");
   if (c.s) parts.push("S");
-  if (c.m) parts.push(typeof c.m === "string" ? `M (${stripTags(c.m)})` : "M");
+  if (c.m) parts.push(typeof c.m === "string" ? `M（${stripTags(c.m)}）` : "M");
   return parts.join(", ");
 }
 function durationStr(d: any): string {
@@ -566,7 +778,8 @@ function durationStr(d: any): string {
   if (x.type === "permanent") return "永久";
   if (x.type === "timed" && x.duration)
     return `${x.duration.amount ?? ""} ${x.duration.type ?? ""}`.trim();
-  if (x.concentration) return `专注 ${x.duration?.amount ?? ""} ${x.duration?.type ?? ""}`.trim();
+  if (x.concentration)
+    return `专注 ${x.duration?.amount ?? ""} ${x.duration?.type ?? ""}`.trim();
   return x.type ?? "";
 }
 function prerequisiteStr(prereq: any): string {
@@ -586,22 +799,20 @@ const clearEl = document.getElementById("clear") as HTMLButtonElement;
 const wrapEl = document.getElementById("wrap") as HTMLDivElement;
 const tools2014 = document.getElementById("tog2014") as HTMLButtonElement;
 const tools2024 = document.getElementById("tog2024") as HTMLButtonElement;
-const toolsMonsters = document.getElementById(
-  "togMonsters"
-) as HTMLButtonElement;
+const toolsMonsters = document.getElementById("togMonsters") as HTMLButtonElement;
 const countEl = document.getElementById("count") as HTMLDivElement;
 const dropEl = document.getElementById("drop") as HTMLDivElement;
 const previewEl = document.getElementById("preview") as HTMLDivElement;
 
-// --- Filter state (per-client) ---
 let show2014 = readBool(LS_2014, false);
 let show2024 = readBool(LS_2024, true);
 let isGM = false;
-let allowPlayerMonsters = false; // synced from scene metadata
+let allowPlayerMonsters = false;
 let currentHits: Entry[] = [];
 let kbdActiveIdx = -1;
 let pinnedEntry: Entry | null = null;
 let lastHoverEntry: Entry | null = null;
+let collapsedKeepingQuery = false;
 
 function readBool(key: string, def: boolean): boolean {
   try {
@@ -612,16 +823,13 @@ function readBool(key: string, def: boolean): boolean {
   return def;
 }
 function writeBool(key: string, v: boolean) {
-  try {
-    localStorage.setItem(key, v ? "1" : "0");
-  } catch {}
+  try { localStorage.setItem(key, v ? "1" : "0"); } catch {}
 }
 
 function applyToggleVisual(btn: HTMLButtonElement, on: boolean) {
   btn.classList.toggle("on", on);
   btn.classList.toggle("off", !on);
 }
-
 function refreshToggleVisuals() {
   applyToggleVisual(tools2014, show2014);
   applyToggleVisual(tools2024, show2024);
@@ -629,27 +837,20 @@ function refreshToggleVisuals() {
   toolsMonsters.style.display = isGM ? "" : "none";
 }
 
-// --- Popover sizing ---
 let resizeBusy = false;
 async function setExpanded(expanded: boolean) {
   if (resizeBusy) return;
   resizeBusy = true;
   try {
-    const w = expanded ? BAR_W_OPEN : BAR_W_IDLE;
-    const h = expanded ? BAR_H_OPEN : BAR_H_IDLE;
-    await OBR.popover.setWidth(POPOVER_ID, w);
-    await OBR.popover.setHeight(POPOVER_ID, h);
+    await OBR.popover.setWidth(POPOVER_ID, expanded ? BAR_W_OPEN : BAR_W_IDLE);
+    await OBR.popover.setHeight(POPOVER_ID, expanded ? BAR_H_OPEN : BAR_H_IDLE);
   } catch {}
   resizeBusy = false;
 }
 
-// --- Render ---
 function renderHint(text: string, isErr = false) {
-  dropEl.innerHTML = `<div class="hint${isErr ? " err" : ""}">${escapeHtml(
-    text
-  )}</div>`;
+  dropEl.innerHTML = `<div class="hint${isErr ? " err" : ""}">${escapeHtml(text)}</div>`;
 }
-
 function highlight(text: string, q: string): string {
   if (!q) return escapeHtml(text);
   const lower = text.toLowerCase();
@@ -669,7 +870,6 @@ function renderResults(hits: Entry[], q: string) {
   currentHits = hits;
   kbdActiveIdx = -1;
   pinnedEntry = null;
-
   if (hits.length === 0) {
     countEl.textContent = "0";
     renderHint("无匹配条目");
@@ -677,36 +877,34 @@ function renderResults(hits: Entry[], q: string) {
     return;
   }
   countEl.textContent = String(hits.length);
-
   const parts: string[] = [];
   hits.forEach((e, idx) => {
     const cat = categoryInfo(e.c);
     const display = e.cn || e.n;
     const sub = e.cn && e.n !== e.cn ? e.n : "";
-    const src = srcCode(e.s).toUpperCase();
-    const ed = entryEdition(e);
-
+    const code = srcCode(e.s).toUpperCase();
+    // Edition badge color: only PHB / XPHB get an explicit edition color.
+    const edClass =
+      code === "PHB" ? "ed-2014" : code === "XPHB" ? "ed-2024" : "";
     parts.push(
       `<div class="row-item" data-idx="${idx}" tabindex="-1">
         <span class="cat cat-${e.c}">${escapeHtml(cat.label)}</span>
-        <span class="body">
+        <span class="info">
           <span class="name">${highlight(display, q)}</span>
           ${sub ? `<span class="sub">${highlight(sub, q)}</span>` : ""}
         </span>
-        <span class="src ed-${ed}">${escapeHtml(src)}</span>
+        <span class="src ${edClass}">${escapeHtml(code)}</span>
       </div>`
     );
   });
-
   dropEl.innerHTML = parts.join("");
-
-  // Wire row events.
   dropEl.querySelectorAll<HTMLDivElement>(".row-item").forEach((row) => {
     const idx = Number(row.dataset.idx);
     row.addEventListener("mouseenter", () => onRowHover(idx));
     row.addEventListener("click", () => onRowClick(idx));
+    // Keep focus on input when clicking — avoids losing it to body/row.
+    row.addEventListener("mousedown", (e) => e.preventDefault());
   });
-
   renderPreviewIdle();
 }
 
@@ -715,7 +913,7 @@ function renderPreviewIdle() {
 }
 
 async function onRowHover(idx: number) {
-  if (pinnedEntry) return; // pinned takes precedence over hover
+  if (pinnedEntry) return;
   const entry = currentHits[idx];
   if (!entry) return;
   lastHoverEntry = entry;
@@ -725,14 +923,11 @@ async function onRowHover(idx: number) {
 async function onRowClick(idx: number) {
   const entry = currentHits[idx];
   if (!entry) return;
-  // Click pins the preview so it stays put even when the cursor moves to
-  // another row. Click again on the same row → unpin.
   if (pinnedEntry && pinnedEntry.id === entry.id) {
     pinnedEntry = null;
   } else {
     pinnedEntry = entry;
   }
-  // Visual: mark the pinned row.
   dropEl.querySelectorAll<HTMLDivElement>(".row-item").forEach((row) => {
     const i = Number(row.dataset.idx);
     row.classList.toggle("pinned", currentHits[i] === pinnedEntry);
@@ -743,57 +938,56 @@ async function onRowClick(idx: number) {
 async function renderPreviewFor(entry: Entry) {
   const cat = categoryInfo(entry.c);
   const display = entry.cn || entry.n;
-  const src = srcCode(entry.s).toUpperCase();
+  const code = srcCode(entry.s).toUpperCase();
   const page = entry.p ? ` · p.${entry.p}` : "";
 
-  // Skeleton head — always rendered first so the user gets immediate feedback.
+  // Make sure books data is loaded for the source-name lookup.
+  await loadBooks();
+  const srcDisplay = sourceLabel(code);
+
   previewEl.innerHTML = `
     <div class="prev-head">
       <div class="prev-title">${escapeHtml(display)}</div>
       ${entry.n && entry.n !== display ? `<div class="prev-eng">${escapeHtml(entry.n)}</div>` : ""}
-      <div class="prev-meta">${escapeHtml(cat.label)} · ${escapeHtml(src)}${escapeHtml(page)}</div>
+      <div class="prev-meta">${escapeHtml(cat.label)} · ${escapeHtml(srcDisplay)}${escapeHtml(page)}</div>
     </div>
     <div class="prev-body" id="prev-body"><div class="prev-loading">加载中…</div></div>
   `;
-
   const bodyEl = previewEl.querySelector("#prev-body") as HTMLDivElement;
 
-  // No data file mapping for this category — show metadata only.
   if (!cat.data) {
     bodyEl.innerHTML = `<div class="prev-empty">该分类暂无内置详情<br><span class="prev-empty-sub">${escapeHtml(cat.label)} · 仅显示名称与来源</span></div>`;
     return;
   }
 
   let data: DataEntry | null = null;
-  try {
-    data = await findEntryData(entry);
-  } catch {}
-  // The entry hovered may have changed during the await.
-  if (
-    !pinnedEntry &&
-    lastHoverEntry &&
-    lastHoverEntry.id !== entry.id
-  ) {
-    return;
-  }
+  try { data = await findEntryData(entry); } catch {}
+  if (!pinnedEntry && lastHoverEntry && lastHoverEntry.id !== entry.id) return;
 
   if (!data) {
-    bodyEl.innerHTML = `<div class="prev-empty">未找到详情数据<br><span class="prev-empty-sub">来源 ${escapeHtml(src)} 的数据可能尚未同步</span></div>`;
+    bodyEl.innerHTML = `<div class="prev-empty">未找到详情数据<br><span class="prev-empty-sub">来源 ${escapeHtml(code)} 的数据可能尚未同步</span></div>`;
     return;
   }
 
-  const chips = chipsFor(entry, data);
-  const body = data.entries ? renderEntries(data.entries) : "";
-  bodyEl.innerHTML = chips + body;
+  // Dispatch by category
+  const c = entry.c;
+  if (c === 1 || c === 46) {
+    bodyEl.innerHTML = renderMonster(entry, data);
+  } else if (c === 2) {
+    bodyEl.innerHTML = chipsFor(entry, data) + renderSpell(entry, data);
+  } else if (c === 4 || c === 56 || c === 57) {
+    bodyEl.innerHTML = chipsFor(entry, data) + renderItem(entry, data);
+  } else {
+    // Generic: chips + entries
+    const body = data.entries ? renderEntries(data.entries) : "";
+    bodyEl.innerHTML = chipsFor(entry, data) + body;
+  }
 }
 
-// --- Search dispatch ---
 let debounceTimer: ReturnType<typeof setTimeout> | null = null;
-
 async function onQueryChange(qRaw: string) {
   const q = qRaw.trim();
   wrapEl.classList.toggle("has-q", q.length > 0);
-
   if (!q) {
     currentHits = [];
     pinnedEntry = null;
@@ -801,90 +995,64 @@ async function onQueryChange(qRaw: string) {
     dropEl.innerHTML = "";
     renderPreviewIdle();
     countEl.textContent = "";
+    collapsedKeepingQuery = false;
+    wrapEl.classList.remove("collapsed");
     await setExpanded(false);
     return;
   }
-
+  collapsedKeepingQuery = false;
+  wrapEl.classList.remove("collapsed");
   await setExpanded(true);
-
   if (!indexCache) renderHint("加载索引中…（首次约 1 秒）");
-
   let idx: IndexFile;
-  try {
-    idx = await loadIndex();
-  } catch (e) {
-    renderHint(
-      "索引加载失败：" + ((e as Error).message ?? "网络错误"),
-      true
-    );
+  try { idx = await loadIndex(); }
+  catch (e) {
+    renderHint("索引加载失败：" + ((e as Error).message ?? "网络错误"), true);
     return;
   }
-
   const currentQ = inputEl.value.trim();
   if (currentQ !== q) return;
-
-  const hits = search(q, idx, {
-    show2014,
-    show2024,
-    isGM,
-    allowPlayerMonsters,
-  });
+  const hits = search(q, idx, { show2014, show2024, isGM, allowPlayerMonsters });
   renderResults(hits, q);
 }
 
-function refilter() {
-  // Re-run the current search with the latest filter state.
-  onQueryChange(inputEl.value);
-}
+function refilter() { onQueryChange(inputEl.value); }
 
 inputEl.addEventListener("input", () => {
   if (debounceTimer) clearTimeout(debounceTimer);
   debounceTimer = setTimeout(() => onQueryChange(inputEl.value), 200);
 });
-
 clearEl.addEventListener("click", async () => {
   inputEl.value = "";
   await onQueryChange("");
   inputEl.focus();
 });
 
-// --- Toggle wiring ---
 tools2014.addEventListener("click", () => {
-  show2014 = !show2014;
-  writeBool(LS_2014, show2014);
-  refreshToggleVisuals();
-  refilter();
+  show2014 = !show2014; writeBool(LS_2014, show2014);
+  refreshToggleVisuals(); refilter();
 });
 tools2024.addEventListener("click", () => {
-  show2024 = !show2024;
-  writeBool(LS_2024, show2024);
-  refreshToggleVisuals();
-  refilter();
+  show2024 = !show2024; writeBool(LS_2024, show2024);
+  refreshToggleVisuals(); refilter();
 });
 toolsMonsters.addEventListener("click", async () => {
   if (!isGM) return;
   const next = !allowPlayerMonsters;
   try {
-    await OBR.scene.setMetadata({
-      [SCENE_META_ALLOW_PLAYER_MONSTERS]: next,
-    });
-    // The scene-metadata change listener below will sync state and refilter.
+    await OBR.scene.setMetadata({ [SCENE_META_ALLOW_PLAYER_MONSTERS]: next });
   } catch (e) {
     console.error("[5e-search] set scene meta failed", e);
   }
 });
 
-// --- Esc ladder & arrow nav (document-level so it works whether focus is
-// in the input, a row, or the preview pane) ---
+// --- Esc / arrow handling at document level ---
 document.addEventListener("keydown", (e) => {
-  // Always intercept Esc.
   if (e.key === "Escape") {
     e.preventDefault();
     if (pinnedEntry) {
-      // Unpin & refresh preview to whatever's hovered (or idle).
       pinnedEntry = null;
-      dropEl
-        .querySelectorAll<HTMLDivElement>(".row-item")
+      dropEl.querySelectorAll<HTMLDivElement>(".row-item")
         .forEach((row) => row.classList.remove("pinned"));
       if (lastHoverEntry) renderPreviewFor(lastHoverEntry);
       else renderPreviewIdle();
@@ -900,48 +1068,54 @@ document.addEventListener("keydown", (e) => {
     inputEl.blur();
     return;
   }
-
-  // The remaining shortcuts only apply when the dropdown is showing.
   if (!wrapEl.classList.contains("has-q")) return;
-
   const links = Array.from(dropEl.querySelectorAll<HTMLDivElement>(".row-item"));
-
   if (e.key === "Enter") {
     e.preventDefault();
     const target = links[Math.max(0, kbdActiveIdx)];
     if (target) target.click();
     return;
   }
-
   if (e.key === "ArrowDown" || e.key === "ArrowUp") {
     if (links.length === 0) return;
     e.preventDefault();
-    kbdActiveIdx =
-      e.key === "ArrowDown"
-        ? Math.min(kbdActiveIdx + 1, links.length - 1)
-        : Math.max(kbdActiveIdx - 1, 0);
-    links.forEach((el, i) =>
-      el.classList.toggle("kbd-active", i === kbdActiveIdx)
-    );
-    const cur = links[kbdActiveIdx];
-    cur?.scrollIntoView({ block: "nearest" });
-    // Trigger preview as if hovered.
+    kbdActiveIdx = e.key === "ArrowDown"
+      ? Math.min(kbdActiveIdx + 1, links.length - 1)
+      : Math.max(kbdActiveIdx - 1, 0);
+    links.forEach((el, i) => el.classList.toggle("kbd-active", i === kbdActiveIdx));
+    links[kbdActiveIdx]?.scrollIntoView({ block: "nearest" });
     onRowHover(kbdActiveIdx);
   }
 });
 
-// --- Scene metadata sync for the GM-controlled monster toggle ---
+// --- Focus loss / regain → collapse / expand without losing query ---
+window.addEventListener("blur", () => {
+  // Iframe lost focus entirely (user clicked outside our popover, e.g. the
+  // OBR map). Collapse visuals but keep input value + cached results so
+  // re-clicking the input restores the panel instantly.
+  if (wrapEl.classList.contains("has-q") && !collapsedKeepingQuery) {
+    collapsedKeepingQuery = true;
+    wrapEl.classList.add("collapsed");
+    setExpanded(false).catch(() => {});
+  }
+});
+inputEl.addEventListener("focus", () => {
+  if (collapsedKeepingQuery && inputEl.value) {
+    collapsedKeepingQuery = false;
+    wrapEl.classList.remove("collapsed");
+    setExpanded(true).catch(() => {});
+  }
+});
+
+// --- Scene metadata sync ---
 async function loadSceneToggle() {
   try {
     const meta = await OBR.scene.getMetadata();
     allowPlayerMonsters = !!meta[SCENE_META_ALLOW_PLAYER_MONSTERS];
-  } catch {
-    allowPlayerMonsters = false;
-  }
+  } catch { allowPlayerMonsters = false; }
   refreshToggleVisuals();
 }
 
-// --- Init ---
 OBR.onReady(async () => {
   try {
     const role = await OBR.player.getRole();
@@ -949,16 +1123,11 @@ OBR.onReady(async () => {
   } catch {}
   refreshToggleVisuals();
   await loadSceneToggle();
-
   OBR.scene.onMetadataChange(() => {
-    loadSceneToggle().then(() => {
-      // If filtering would have changed for the player, re-run search.
-      if (!isGM) refilter();
-    });
+    loadSceneToggle().then(() => { if (!isGM) refilter(); });
   });
-
-  // Pre-load the index after a short delay so the first keystroke is instant.
   setTimeout(() => {
     loadIndex().catch(() => {});
+    loadBooks().catch(() => {});
   }, 250);
 });
