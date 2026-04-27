@@ -240,9 +240,11 @@ function search(query: string, idx: IndexFile, opts: FilterOpts): Entry[] {
   const hits: Hit[] = [];
   for (const e of idx.x) {
     const code = srcCode(e.s).toUpperCase();
-    if (code === "PHB" && !opts.show2014) continue;
-    if (code === "XPHB" && !opts.show2024) continue;
-    // Other sources are NEVER filtered by edition toggles.
+    // 2014 toggle gates PHB + MM; 2024 toggle gates XPHB + XMM. Every
+    // other source (DMG/XDMG, TCE, XGE, MTF, MPMM, BGG, FTD, ...) shows
+    // regardless. Per user feedback 2026-04-27.
+    if ((code === "PHB" || code === "MM") && !opts.show2014) continue;
+    if ((code === "XPHB" || code === "XMM") && !opts.show2024) continue;
 
     if ((e.c === 1 || e.c === 46) && !opts.isGM && !opts.allowPlayerMonsters) {
       continue;
@@ -883,9 +885,13 @@ function renderResults(hits: Entry[], q: string) {
     const display = e.cn || e.n;
     const sub = e.cn && e.n !== e.cn ? e.n : "";
     const code = srcCode(e.s).toUpperCase();
-    // Edition badge color: only PHB / XPHB get an explicit edition color.
+    // Edition badge color for the 4 core books only.
     const edClass =
-      code === "PHB" ? "ed-2014" : code === "XPHB" ? "ed-2024" : "";
+      code === "PHB" || code === "MM"
+        ? "ed-2014"
+        : code === "XPHB" || code === "XMM"
+        ? "ed-2024"
+        : "";
     parts.push(
       `<div class="row-item" data-idx="${idx}" tabindex="-1">
         <span class="cat cat-${e.c}">${escapeHtml(cat.label)}</span>
