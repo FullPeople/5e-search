@@ -67,31 +67,48 @@ html,body{height:100%;width:100%;overflow:hidden;background:transparent;font-fam
 }
 .wrap.has-q:not(.collapsed) .tools{display:flex}
 
+/* Unified segmented frame around all functional toggles — one outer
+   border, vertical hairlines between buttons. The state colors paint
+   ONLY each cell's interior so the frame stays neat regardless of
+   how many buttons are on/off. */
+.tog-group{
+  display:inline-flex;align-items:stretch;
+  height:22px;
+  background:rgba(0,0,0,0.28);
+  border:1px solid rgba(255,255,255,0.16);
+  border-radius:11px;
+  overflow:hidden;
+}
+
 .tools .tog{
   font-family:inherit;font-size:10.5px;font-weight:700;
-  height:20px;padding:0 8px;border-radius:10px;
+  height:100%;padding:0 10px;
   cursor:pointer;letter-spacing:0.3px;
-  background:rgba(255,255,255,0.05);border:1px solid rgba(255,255,255,0.12);
+  background:transparent;
+  border:none;
+  border-right:1px solid rgba(255,255,255,0.10);
+  border-radius:0;
   color:rgba(255,255,255,0.45);
-  transition:all .15s;
+  transition:background .15s, color .15s;
   position:relative;
 }
-.tools .tog:hover{background:rgba(255,255,255,0.1)}
-.tools .tog.on.t-2014{background:rgba(245,166,35,0.25);border-color:rgba(245,166,35,0.6);color:#f5d76e}
-.tools .tog.on.t-2024{background:rgba(52,152,219,0.25);border-color:rgba(52,152,219,0.6);color:#7ec8f0}
-.tools .tog.on.t-mon{background:rgba(46,204,113,0.22);border-color:rgba(46,204,113,0.6);color:#7be0a0}
+.tools .tog:last-child{border-right:none}
+.tools .tog:hover{background:rgba(255,255,255,0.08)}
 
-/* OFF state for "允许玩家查询怪物" gets a red strikethrough so the
-   "blocked" semantics read at a glance. */
+.tools .tog.on.t-2014{background:rgba(245,166,35,0.28);color:#f5d76e}
+.tools .tog.on.t-2024{background:rgba(52,152,219,0.28);color:#7ec8f0}
+.tools .tog.on.t-mon{background:rgba(46,204,113,0.25);color:#7be0a0}
+
+/* OFF state for "允许玩家查询怪物" — red strikethrough through text +
+   red interior tint, contained within the frame cell. */
 .tools .tog.off.t-mon{
   text-decoration:line-through;
   text-decoration-color:#e74c3c;
   text-decoration-thickness:2px;
-  border-color:rgba(231,76,60,0.4);
+  background:rgba(231,76,60,0.10);
   color:#e74c3c;
 }
 
-.tools .tog.t-mon{margin-left:4px}
 .tools .count{margin-left:auto;font-size:10.5px;color:#7aa;font-family:ui-monospace,Consolas,monospace}
 
 /* === Body: dropdown (left) + preview (right) — only direct children of
@@ -252,9 +269,11 @@ mark{
   </div>
 
   <div class="tools" id="tools">
-    <button class="tog t-2014" id="tog2014" type="button" title="是否显示《玩家手册（2014）》（PHB）的内容">2014</button>
-    <button class="tog t-2024" id="tog2024" type="button" title="是否显示《玩家手册（2024）》（XPHB）的内容">2024</button>
-    <button class="tog t-mon" id="togMonsters" type="button" title="开启后玩家也能查询怪物（默认关闭）">允许玩家查询怪物</button>
+    <div class="tog-group">
+      <button class="tog t-2014" id="tog2014" type="button" title="是否显示《玩家手册（2014）》（PHB）的内容">2014</button>
+      <button class="tog t-2024" id="tog2024" type="button" title="是否显示《玩家手册（2024）》（XPHB）的内容">2024</button>
+      <button class="tog t-mon" id="togMonsters" type="button" title="开启后玩家也能查询怪物（默认关闭）">允许玩家查询怪物</button>
+    </div>
     <span class="count" id="count"></span>
   </div>
 
