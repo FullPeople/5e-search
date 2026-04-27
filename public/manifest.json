@@ -1,0 +1,10 @@
+{
+  "name": "5E 全局搜索",
+  "version": "1.0.0",
+  "manifest_version": 1,
+  "author": "FullPeople",
+  "homepage_url": "https://github.com/FullPeople/5e-search",
+  "description": "顶部右侧悬浮搜索框，5etools 全数据联想搜索（怪物/法术/物品/职业/种族/背景/法器/规则等），点击直达 5e.kiwee.top 对应页面",
+  "icon": "/5e-search/icon.svg",
+  "background_url": "/5e-search/background.html"
+}

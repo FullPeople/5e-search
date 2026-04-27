@@ -1,0 +1,143 @@
+<!DOCTYPE html>
+<html lang="zh">
+<head>
+<meta charset="UTF-8">
+<title>5E 全局搜索</title>
+<style>
+*{margin:0;padding:0;box-sizing:border-box}
+html,body{height:100%;width:100%;overflow:hidden;background:transparent;font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,sans-serif;color:#eee}
+
+/* Search bar wrapper — fills the iframe; idle state = just the input. */
+.wrap{
+  position:absolute;inset:0;
+  display:flex;flex-direction:column;
+  pointer-events:none; /* let the rest of the iframe pass-through where empty */
+}
+
+/* The 280×40 input row, always visible at top of iframe. */
+.row{
+  pointer-events:auto;
+  height:36px;flex-shrink:0;
+  margin:2px 4px 2px 4px;
+  display:flex;align-items:center;gap:0;
+  background:linear-gradient(135deg,rgba(22,33,62,0.95),rgba(15,52,96,0.95));
+  border:1px solid rgba(255,255,255,0.18);
+  border-radius:18px;
+  box-shadow:0 4px 14px rgba(0,0,0,0.4);
+  padding:0 10px;
+  transition:border-color .15s, box-shadow .15s;
+}
+.row:focus-within{
+  border-color:rgba(93,173,226,0.65);
+  box-shadow:0 4px 14px rgba(52,152,219,0.45);
+}
+.row .ico{
+  flex-shrink:0;width:14px;height:14px;color:#7aa2c4;
+  display:inline-flex;align-items:center;justify-content:center;
+}
+.row input{
+  flex:1;min-width:0;
+  background:transparent;border:none;outline:none;
+  font-family:inherit;font-size:13px;color:#fff;
+  padding:0 8px;height:34px;
+}
+.row input::placeholder{color:rgba(255,255,255,0.4)}
+.row .clear{
+  flex-shrink:0;
+  width:22px;height:22px;
+  background:transparent;border:none;color:rgba(255,255,255,0.4);
+  cursor:pointer;font-size:14px;line-height:1;border-radius:11px;
+  font-family:inherit;padding:0;
+  display:none;
+}
+.row.has-q .clear{display:inline-flex;align-items:center;justify-content:center}
+.row .clear:hover{background:rgba(255,255,255,0.1);color:#fff}
+.row .badge{
+  flex-shrink:0;font-size:9px;color:rgba(255,255,255,0.35);
+  margin-left:2px;font-weight:600;letter-spacing:0.5px;
+}
+
+/* Dropdown — only rendered when there's a query. The iframe is grown via
+   OBR.popover.setHeight to make room. */
+.drop{
+  pointer-events:auto;
+  flex:1;min-height:0;
+  margin:0 4px 4px 4px;
+  background:rgba(15,20,40,0.96);
+  border:1px solid rgba(255,255,255,0.12);
+  border-top:none;
+  border-radius:0 0 12px 12px;
+  overflow-y:auto;
+  display:none;
+  box-shadow:0 6px 22px rgba(0,0,0,0.5);
+  backdrop-filter:blur(6px);
+}
+.row.has-q + .drop{display:block}
+
+.drop::-webkit-scrollbar{width:5px}
+.drop::-webkit-scrollbar-track{background:transparent}
+.drop::-webkit-scrollbar-thumb{background:rgba(255,255,255,0.18);border-radius:2px}
+
+.hint{padding:14px 16px;font-size:11.5px;color:#888;text-align:center;line-height:1.6}
+.hint.err{color:#e74c3c}
+
+.row-item{
+  display:flex;align-items:center;gap:8px;
+  padding:7px 12px;cursor:pointer;
+  border-bottom:1px solid rgba(255,255,255,0.04);
+  font-family:inherit;
+  text-decoration:none;color:inherit;
+}
+.row-item:last-child{border-bottom:none}
+.row-item:hover, .row-item.kbd-active{background:rgba(52,152,219,0.18)}
+.row-item .cat{
+  flex-shrink:0;width:54px;text-align:center;
+  font-size:9.5px;font-weight:700;
+  padding:2px 0;border-radius:10px;
+  background:rgba(255,255,255,0.06);color:#9ab;
+  letter-spacing:0.3px;
+  white-space:nowrap;overflow:hidden;text-overflow:ellipsis;
+}
+.row-item .cat.cat-1{background:rgba(231,76,60,0.18);color:#ff8b7a}    /* monster */
+.row-item .cat.cat-2{background:rgba(155,89,182,0.18);color:#bb87dd}   /* spell */
+.row-item .cat.cat-4{background:rgba(241,196,15,0.18);color:#f5d76e}   /* item */
+.row-item .cat.cat-10{background:rgba(46,204,113,0.18);color:#5fd692}  /* race */
+.row-item .cat.cat-5{background:rgba(52,152,219,0.18);color:#5dade2}   /* class */
+.row-item .cat.cat-3{background:rgba(230,126,34,0.18);color:#f0a96a}   /* background */
+.row-item .cat.cat-8{background:rgba(26,188,156,0.18);color:#52d4be}   /* feat */
+.row-item .body{flex:1;min-width:0;display:flex;flex-direction:column;gap:1px}
+.row-item .name{font-size:13px;font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.row-item .sub{font-size:10.5px;color:#7aa;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.row-item .src{
+  flex-shrink:0;font-size:9.5px;color:#666;
+  font-family:ui-monospace,Consolas,monospace;
+  text-transform:uppercase;
+}
+mark{
+  background:rgba(241,196,15,0.4);color:#fff;
+  padding:0 1px;border-radius:2px;
+}
+
+.footer{
+  padding:8px 14px;font-size:10px;color:#666;
+  text-align:center;border-top:1px solid rgba(255,255,255,0.06);
+  background:rgba(0,0,0,0.18);
+}
+.footer a{color:#7aa;text-decoration:none}
+.footer a:hover{color:#5dade2;text-decoration:underline}
+</style>
+</head>
+<body>
+<div class="wrap">
+  <div class="row" id="row">
+    <span class="ico" aria-hidden="true">
+      <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><circle cx="11" cy="11" r="7"/><line x1="21" y1="21" x2="16.5" y2="16.5"/></svg>
+    </span>
+    <input id="q" type="text" placeholder="搜索 5etools…（怪物/法术/物品/职业/种族…）" autocomplete="off" spellcheck="false">
+    <button class="clear" id="clear" type="button" aria-label="清空">✕</button>
+  </div>
+  <div class="drop" id="drop"></div>
+</div>
+<script type="module" src="/src/search-bar.ts"></script>
+</body>
+</html>

@@ -1,0 +1,77 @@
+<!DOCTYPE html>
+<html lang="zh">
+<head>
+<meta charset="UTF-8">
+<title>关于 5E 全局搜索</title>
+<style>
+*{margin:0;padding:0;box-sizing:border-box}
+html,body{height:100%;overflow:hidden;font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,sans-serif;background:#1a1a2e;color:#eee}
+.wrap{height:100%;overflow-y:auto;padding:18px 20px;line-height:1.6}
+.wrap::-webkit-scrollbar{width:4px}
+.wrap::-webkit-scrollbar-thumb{background:rgba(255,255,255,0.15);border-radius:2px}
+h1{font-size:17px;font-weight:700;color:#5dade2;margin-bottom:4px}
+.sub{font-size:11px;color:#888;margin-bottom:14px}
+h2{font-size:13px;font-weight:700;color:#f5a623;margin-top:16px;margin-bottom:8px;letter-spacing:.5px}
+p{font-size:12px;color:#ccc;margin-bottom:6px}
+ul{list-style:none;padding:0}
+li{font-size:12px;color:#ccc;padding:6px 0;border-bottom:1px solid rgba(255,255,255,0.05);display:flex;gap:8px;align-items:flex-start}
+li:last-child{border-bottom:none}
+.tag{flex-shrink:0;font-size:10px;background:rgba(52,152,219,0.15);color:#5dade2;padding:2px 6px;border-radius:4px;white-space:nowrap;margin-top:1px}
+.li-body{flex:1;min-width:0}
+a{color:#3498db;text-decoration:none}
+a:hover{color:#5dade2;text-decoration:underline}
+.kbd{display:inline-block;padding:1px 6px;background:rgba(255,255,255,0.08);border:1px solid rgba(255,255,255,0.1);border-radius:3px;font-family:monospace;font-size:11px;color:#fff}
+hr{border:none;border-top:1px solid rgba(255,255,255,0.08);margin:14px 0}
+.note{font-size:11px;color:#999;background:rgba(255,255,255,0.03);border:1px dashed rgba(255,255,255,0.1);padding:10px 12px;border-radius:6px;margin-top:10px;line-height:1.7}
+.btn{display:inline-block;margin-top:14px;padding:8px 16px;background:linear-gradient(135deg,#ff6b9d,#e94560);color:#fff;border-radius:6px;font-weight:600;font-size:13px;text-decoration:none}
+.btn:hover{text-decoration:none;box-shadow:0 2px 8px rgba(233,69,96,0.4)}
+.foot{text-align:center;font-size:10px;color:#555;margin-top:18px;padding-bottom:8px}
+</style>
+</head>
+<body>
+<div class="wrap">
+  <h1>🔍 5E 全局搜索</h1>
+  <div class="sub">by FullPeople · 5etools 全数据联想搜索</div>
+
+  <h2>📖 使用方式</h2>
+  <ul>
+    <li><span class="tag">位置</span><div class="li-body">屏幕<b>顶部右侧</b>（OBR tool 图标的左边）有一个浮动搜索框，进入场景后始终可见</div></li>
+    <li><span class="tag">搜索</span><div class="li-body">直接点输入框打字，<b>中英文都能搜</b>（「fireball」/「火球术」都行）</div></li>
+    <li><span class="tag">下拉</span><div class="li-body">输入即时显示前 50 条匹配，每条显示<b>分类标签 + 中文名 + 英文名 + 来源书</b></div></li>
+    <li><span class="tag">键盘</span><div class="li-body"><span class="kbd">↑</span> <span class="kbd">↓</span> 选择 · <span class="kbd">Enter</span> 打开 · <span class="kbd">Esc</span> 清空</div></li>
+    <li><span class="tag">点击</span><div class="li-body">点条目 → <b>新 tab 打开</b> 5e.kiwee.top 对应页面（不会替换 OBR）</div></li>
+    <li><span class="tag">分类</span><div class="li-body">覆盖怪物 / 法术 / 物品 / 职业 / 子职业 / 种族 / 背景 / 专长 / 灵能 / 状态 / 陷阱 / 神祇 / 载具 / 整本书等所有 5etools 分类</div></li>
+  </ul>
+
+  <h2>⚡ 性能说明</h2>
+  <p>插件只加载 5etools 的<b>搜索索引文件</b>（约 3 MB JSON），自己渲染搜索结果。点击条目时才在新 tab 打开 5e.kiwee.top 完整页面。</p>
+  <p>本地内存占用 <b>&lt; 10 MB</b>，对 OBR 本体几乎零负担。索引会缓存在浏览器 24 小时，第二次打开瞬开。</p>
+
+  <h2>📦 数据来源</h2>
+  <ul>
+    <li><span class="tag">索引</span><div class="li-body"><a href="https://5e.kiwee.top/search/index.json" target="_blank">5e.kiwee.top/search/index.json</a>（5etools 中文镜像）</div></li>
+    <li><span class="tag">详情</span><div class="li-body">点击条目跳转到 <a href="https://5e.kiwee.top" target="_blank">5e.kiwee.top</a> 的对应页面</div></li>
+    <li><span class="tag">版权</span><div class="li-body">D&amp;D 5E 内容版权归 Wizards of the Coast；5etools / kiwee.top 的内容许可请参考其各自网站说明。本插件不在仓库中分发任何 5etools 数据</div></li>
+  </ul>
+
+  <hr>
+
+  <h2>💖 支持作者</h2>
+  <p>如果这些插件对你的跑团有帮助，可以来爱发电支持一下，用于服务器续费和新插件开发 ♥</p>
+  <a class="btn" href="https://ifdian.net/a/fullpeople" target="_blank">前往爱发电</a>
+
+  <hr>
+
+  <h2>📮 问题反馈</h2>
+  <p>邮件联系作者：<a href="mailto:1763086701@qq.com">1763086701@qq.com</a></p>
+  <p>GitHub 仓库：<a href="https://github.com/FullPeople/5e-search" target="_blank">FullPeople/5e-search</a></p>
+
+  <div class="note">
+    所有插件目前托管在作者自己的服务器上（<code style="color:#5dade2">obr.dnd.center</code>），每月都有服务器费用在跑。<br>
+    作者也会时不时更新/优化，请大家见谅 (｀・ω・´)ゞ
+  </div>
+
+  <div class="foot">© FullPeople</div>
+</div>
+</body>
+</html>
